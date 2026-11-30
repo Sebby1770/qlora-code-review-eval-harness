@@ -16,7 +16,12 @@ from review_tuner.report import (
 from review_tuner.schema import Prediction, ReviewExample
 
 
-def _example(example_id: str, language: str = "python", severity: str = "high") -> ReviewExample:
+def _example(
+    example_id: str,
+    language: str = "python",
+    severity: str = "high",
+    tags: tuple[str, ...] = ("security", "tests"),
+) -> ReviewExample:
     return ReviewExample(
         id=example_id,
         diff="- old\n+ new",
@@ -25,7 +30,7 @@ def _example(example_id: str, language: str = "python", severity: str = "high") 
         context="Context.",
         target_comment="Restore the expires_at check and add a regression test.",
         severity=severity,
-        tags=("security", "tests"),
+        tags=tags,
         must_mention=("expires_at check", "regression test"),
     )
 
@@ -193,6 +198,38 @@ def test_disagreement_by_severity_splits_primary_counts() -> None:
     assert "| `high` | 1 | 1 | 0 | 0 | 0 |" in markdown
     assert "| `low` | 1 | 0 | 0 | 0 | 1 |" in markdown
     assert "By severity" in html
+
+
+def test_disagreement_by_tag_counts_each_distinct_tag() -> None:
+    security_example = _example("high-one", "python", "high", ("security", "tests"))
+    tests_only = _example("low-one", "python", "low", ("tests",))
+    missed = Prediction(id="high-one", prediction="Looks fine.", severity="nit", tags=("style",))
+    caught = Prediction(
+        id="low-one",
+        prediction="Restore the expires_at check and add a regression test.",
+        severity="low",
+        tags=("security", "tests"),
+    )
+    report = build_eval_report(
+        [security_example, tests_only],
+        [missed, caught],
+        [score_example(security_example, missed), score_example(tests_only, caught)],
+    )
+    by_tag = report["disagreement"]["by_tag"]
+    assert list(by_tag) == ["security", "tests"]
+    assert by_tag["security"]["count"] == 1
+    assert by_tag["security"]["primary_counts"]["missed_security"] == 1
+    assert by_tag["tests"]["count"] == 2
+    assert by_tag["tests"]["primary_counts"]["missed_security"] == 1
+    assert by_tag["tests"]["primary_counts"]["caught"] == 1
+    assert report["disagreement"]["count"] == 2
+    rows = [example_detail(security_example, missed), example_detail(tests_only, caught)]
+    markdown = render_markdown(report, rows)
+    html = render_html(report, rows)
+    assert "### By tag" in markdown
+    assert "| `security` | 1 | 1 | 0 | 0 | 0 |" in markdown
+    assert "| `tests` | 2 | 1 | 0 | 0 | 1 |" in markdown
+    assert "By tag" in html
 
 
 def test_evaluate_cli_writes_markdown_and_html(tmp_path) -> None:

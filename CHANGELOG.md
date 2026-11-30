@@ -6,6 +6,16 @@ All notable changes to this project will be documented here. The format follows
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-01
+
+### Added
+
+- Eval JSON `disagreement.by_tag` groups the same classified rows by
+  example tag. An example with several tags is counted once under each
+  distinct tag. Each tag has `count` and `primary_counts`. Markdown and
+  HTML reports show that split when it is present. Slice composites
+  named `by_tag` are unchanged.
+
 ## [1.6.0] - 2026-11-30
 
 ### Added

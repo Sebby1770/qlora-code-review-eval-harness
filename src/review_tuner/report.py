@@ -245,6 +245,34 @@ def _primary_groups(keys: Sequence[str], primaries: Sequence[str]) -> dict[str, 
     return {key: buckets[key] for key in sorted(buckets)}
 
 
+def _primary_groups_multi(
+    key_groups: Sequence[Sequence[str]], primaries: Sequence[str]
+) -> dict[str, dict[str, Any]]:
+    """Count each row once under every distinct key. Keys are sorted.
+
+    An example with several tags contributes to each tag. Duplicate tags on
+    one example are skipped. An empty key list adds nothing.
+    """
+
+    from review_tuner.findings import PRIMARY_LABELS
+
+    buckets: dict[str, dict[str, Any]] = {}
+    for keys, primary in zip(key_groups, primaries, strict=True):
+        seen: set[str] = set()
+        for key in keys:
+            if key in seen:
+                continue
+            seen.add(key)
+            bucket = buckets.setdefault(
+                key,
+                {"count": 0, "primary_counts": {name: 0 for name in PRIMARY_LABELS}},
+            )
+            bucket["count"] += 1
+            counts = bucket["primary_counts"]
+            counts[primary] = counts.get(primary, 0) + 1
+    return {key: buckets[key] for key in sorted(buckets)}
+
+
 def build_eval_report(
     examples: Sequence[ReviewExample],
     predictions: Sequence[Prediction],
@@ -295,6 +323,9 @@ def build_eval_report(
     )
     aggregate["disagreement"]["by_severity"] = _primary_groups(
         [example.severity for example in examples], primaries
+    )
+    aggregate["disagreement"]["by_tag"] = _primary_groups_multi(
+        [example.tags for example in examples], primaries
     )
     return aggregate
 
@@ -482,6 +513,30 @@ def render_markdown(
                         f"| `{_md_escape(str(severity))}` | {int(bucket.get('count') or 0)} | {cells} |"
                     )
                 lines.append("")
+            by_tag = disagreement.get("by_tag")
+            if isinstance(by_tag, dict) and by_tag:
+                lines.extend(
+                    [
+                        "### By tag",
+                        "",
+                        "| Tag | Count | missed_security | missed | partial | caught |",
+                        "| --- | ---: | ---: | ---: | ---: | ---: |",
+                    ]
+                )
+                for tag in sorted(by_tag):
+                    bucket = by_tag[tag]
+                    if not isinstance(bucket, dict):
+                        continue
+                    primary = bucket.get("primary_counts")
+                    if not isinstance(primary, dict):
+                        primary = {}
+                    cells = " | ".join(
+                        str(int(primary.get(name) or 0)) for name in _PRIMARY_ORDER
+                    )
+                    lines.append(
+                        f"| `{_md_escape(str(tag))}` | {int(bucket.get('count') or 0)} | {cells} |"
+                    )
+                lines.append("")
 
     if details:
         ranked = sorted(details, key=lambda row: float(row.get("composite", 0.0)))
@@ -658,6 +713,29 @@ def render_html(
                     mean_html += (
                         "<section><h3>By severity</h3><ul>"
                         + "".join(severity_rows)
+                        + "</ul></section>"
+                    )
+            by_tag = disagreement.get("by_tag")
+            if isinstance(by_tag, dict) and by_tag:
+                tag_rows = []
+                for tag in sorted(by_tag):
+                    bucket = by_tag[tag]
+                    if not isinstance(bucket, dict):
+                        continue
+                    primary = bucket.get("primary_counts")
+                    if not isinstance(primary, dict):
+                        primary = {}
+                    parts = " ".join(
+                        f"<span>{html.escape(name)} {int(primary.get(name) or 0)}</span>"
+                        for name in _PRIMARY_ORDER
+                    )
+                    tag_rows.append(
+                        f"<li><code>{html.escape(str(tag))}</code> {parts}</li>"
+                    )
+                if tag_rows:
+                    mean_html += (
+                        "<section><h3>By tag</h3><ul>"
+                        + "".join(tag_rows)
                         + "</ul></section>"
                     )
         disagreement_html = (
