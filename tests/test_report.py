@@ -16,7 +16,7 @@ from review_tuner.report import (
 from review_tuner.schema import Prediction, ReviewExample
 
 
-def _example(example_id: str, language: str = "python") -> ReviewExample:
+def _example(example_id: str, language: str = "python", severity: str = "high") -> ReviewExample:
     return ReviewExample(
         id=example_id,
         diff="- old\n+ new",
@@ -24,7 +24,7 @@ def _example(example_id: str, language: str = "python") -> ReviewExample:
         language=language,
         context="Context.",
         target_comment="Restore the expires_at check and add a regression test.",
-        severity="high",
+        severity=severity,
         tags=("security", "tests"),
         must_mention=("expires_at check", "regression test"),
     )
@@ -159,6 +159,40 @@ def test_disagreement_by_language_splits_primary_counts() -> None:
     assert "By language" in html
     assert "missed_security 1" in html
     assert "caught 1" in html
+
+
+def test_disagreement_by_severity_splits_primary_counts() -> None:
+    high_example = _example("high-one", "python", "high")
+    low_example = _example("low-one", "python", "low")
+    missed = Prediction(id="high-one", prediction="Looks fine.", severity="nit", tags=("style",))
+    caught = Prediction(
+        id="low-one",
+        prediction="Restore the expires_at check and add a regression test.",
+        severity="low",
+        tags=("security", "tests"),
+    )
+    report = build_eval_report(
+        [high_example, low_example],
+        [missed, caught],
+        [score_example(high_example, missed), score_example(low_example, caught)],
+    )
+    by_severity = report["disagreement"]["by_severity"]
+    assert list(by_severity) == ["high", "low"]
+    assert by_severity["high"]["count"] == 1
+    assert by_severity["high"]["primary_counts"]["missed_security"] == 1
+    assert by_severity["high"]["primary_counts"]["caught"] == 0
+    assert by_severity["low"]["count"] == 1
+    assert by_severity["low"]["primary_counts"]["caught"] == 1
+    assert by_severity["low"]["primary_counts"]["missed_security"] == 0
+    assert report["disagreement"]["count"] == 2
+    assert report["disagreement"]["by_language"]["python"]["count"] == 2
+    rows = [example_detail(high_example, missed), example_detail(low_example, caught)]
+    markdown = render_markdown(report, rows)
+    html = render_html(report, rows)
+    assert "### By severity" in markdown
+    assert "| `high` | 1 | 1 | 0 | 0 | 0 |" in markdown
+    assert "| `low` | 1 | 0 | 0 | 0 | 1 |" in markdown
+    assert "By severity" in html
 
 
 def test_evaluate_cli_writes_markdown_and_html(tmp_path) -> None:

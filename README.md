@@ -61,7 +61,7 @@ Smoke eval writes `reports/smoke_eval.json`, `reports/smoke_eval_examples.jsonl`
 
 ## Disagreement and regression gate
 
-`review-eval disagree` scores predictions and labels each example `caught`, `partial`, `missed`, or `missed_security` (a blocker/high security case with incomplete must-mention). The text report shows primary counts plus mean line-hit, category F1, and severity distance. `--json` writes that summary and one row per example. The same primary labels are written into Markdown and HTML evaluation reports. Eval JSON `disagreement` carries primary counts, label rates, and the mean line-hit, category F1, and severity distance. `disagreement.by_language` repeats the primary counts for each example language.
+`review-eval disagree` scores predictions and labels each example `caught`, `partial`, `missed`, or `missed_security` (a blocker/high security case with incomplete must-mention). The text report shows primary counts plus mean line-hit, category F1, and severity distance. `--json` writes that summary and one row per example. The same primary labels are written into Markdown and HTML evaluation reports. Eval JSON `disagreement` carries primary counts, label rates, and the mean line-hit, category F1, and severity distance. `disagreement.by_language` repeats the primary counts for each example language. `disagreement.by_severity` does the same for each example severity.
 
 ```bash
 review-eval disagree \
