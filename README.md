@@ -61,7 +61,7 @@ Smoke eval writes `reports/smoke_eval.json`, `reports/smoke_eval_examples.jsonl`
 
 ## Disagreement and regression gate
 
-`review-eval disagree` scores predictions and labels each example `caught`, `partial`, `missed`, or `missed_security` (a blocker/high security case with incomplete must-mention). The text report shows primary counts plus mean line-hit, category F1, and severity distance. `--json` writes that summary and one row per example. The same primary labels are written into Markdown and HTML evaluation reports.
+`review-eval disagree` scores predictions and labels each example `caught`, `partial`, `missed`, or `missed_security` (a blocker/high security case with incomplete must-mention). The text report shows primary counts plus mean line-hit, category F1, and severity distance. `--json` writes that summary and one row per example. The same primary labels are written into Markdown and HTML evaluation reports. Eval JSON `disagreement` carries primary counts, label rates, and the mean line-hit, category F1, and severity distance. `disagreement.by_language` repeats the primary counts for each example language.
 
 ```bash
 review-eval disagree \
@@ -70,13 +70,15 @@ review-eval disagree \
   --json reports/disagree.json
 ```
 
-`review-eval gate` compares two eval JSON reports. It reads `composite`, then `aggregate.composite`, then `summary.composite`. The candidate fails (exit 1) when it is more than `--max-drop` below the baseline (default `0.02`). A missing composite exits 2.
+`review-eval gate` compares two eval JSON reports. It reads `composite`, then `aggregate.composite`, then `summary.composite`. The candidate fails (exit 1) when it is more than `--max-drop` below the baseline (default `0.02`). A missing composite exits 2. `--max-missed-security N` also fails when `missed_security` rises by more than N (from `disagreement.primary_counts` or `disagreement.missed_security`); a missing count exits 2. `--max-line-hit-drop N` fails when `disagreement.mean_line_hit` drops by more than N; a missing mean exits 2.
 
 ```bash
 review-eval gate \
   --baseline reports/baseline_eval.json \
   --candidate reports/eval.json \
-  --max-drop 0.02
+  --max-drop 0.02 \
+  --max-missed-security 0 \
+  --max-line-hit-drop 0.05
 ```
 
 ## Dataset

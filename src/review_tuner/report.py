@@ -244,7 +244,11 @@ def build_eval_report(
         return aggregate
 
     prediction_by_id = index_by_id(predictions)
+    # Lazy import: findings imports evaluate, and evaluate imports this module.
+    from review_tuner.findings import PRIMARY_LABELS, classify, summarize
+
     extras = {"bleu_lite": 0.0, "rouge_l_lite": 0.0, "length_ratio": 0.0, "security_fail": 0.0}
+    disagreements = []
     for example, score in zip(examples, scores, strict=True):
         prediction = prediction_by_id[example.id]
         extended = extend_score(example, prediction, score)
@@ -252,6 +256,7 @@ def build_eval_report(
         extras["rouge_l_lite"] += extended.rouge_l_lite
         extras["length_ratio"] += extended.length_ratio
         extras["security_fail"] += extended.security_fail
+        disagreements.append(classify(example, prediction, score))
     count = len(scores)
     aggregate["bleu_lite"] = extras["bleu_lite"] / count
     aggregate["rouge_l_lite"] = extras["rouge_l_lite"] / count
@@ -266,6 +271,19 @@ def build_eval_report(
     aggregate["gate"] = gate_status(composite, threshold)
     aggregate["threshold"] = threshold
     aggregate["summary"] = english_summary(aggregate, examples, scores)
+    aggregate["disagreement"] = summarize(disagreements)
+    by_language: dict[str, dict[str, Any]] = {}
+    for example, row in zip(examples, disagreements, strict=True):
+        bucket = by_language.setdefault(
+            example.language,
+            {"count": 0, "primary_counts": {name: 0 for name in PRIMARY_LABELS}},
+        )
+        bucket["count"] += 1
+        primary_counts = bucket["primary_counts"]
+        primary_counts[row.primary] = primary_counts.get(row.primary, 0) + 1
+    aggregate["disagreement"]["by_language"] = {
+        language: by_language[language] for language in sorted(by_language)
+    }
     return aggregate
 
 
@@ -398,6 +416,36 @@ def render_markdown(
             if name not in _PRIMARY_ORDER:
                 lines.append(f"| `{_md_escape(name)}` | {count} |")
         lines.append("")
+        disagreement = aggregate.get("disagreement")
+        if isinstance(disagreement, dict):
+            mean_line_hit = disagreement.get("mean_line_hit")
+            if isinstance(mean_line_hit, (int, float)) and not isinstance(mean_line_hit, bool):
+                lines.append(f"Mean line-hit `{float(mean_line_hit):.4f}`.")
+                lines.append("")
+            by_language = disagreement.get("by_language")
+            if isinstance(by_language, dict) and by_language:
+                lines.extend(
+                    [
+                        "### By language",
+                        "",
+                        "| Language | Count | missed_security | missed | partial | caught |",
+                        "| --- | ---: | ---: | ---: | ---: | ---: |",
+                    ]
+                )
+                for language in sorted(by_language):
+                    bucket = by_language[language]
+                    if not isinstance(bucket, dict):
+                        continue
+                    primary = bucket.get("primary_counts")
+                    if not isinstance(primary, dict):
+                        primary = {}
+                    cells = " | ".join(
+                        str(int(primary.get(name) or 0)) for name in _PRIMARY_ORDER
+                    )
+                    lines.append(
+                        f"| `{_md_escape(str(language))}` | {int(bucket.get('count') or 0)} | {cells} |"
+                    )
+                lines.append("")
 
     if details:
         ranked = sorted(details, key=lambda row: float(row.get("composite", 0.0)))
@@ -521,9 +569,42 @@ def render_html(
             if name in counts
             for count in (counts[name],)
         )
+        mean_html = ""
+        disagreement = aggregate.get("disagreement")
+        if isinstance(disagreement, dict):
+            mean_line_hit = disagreement.get("mean_line_hit")
+            if isinstance(mean_line_hit, (int, float)) and not isinstance(mean_line_hit, bool):
+                mean_html = (
+                    "<p>Mean line-hit "
+                    f"<code>{html.escape(_fmt(mean_line_hit))}</code>.</p>"
+                )
+            by_language = disagreement.get("by_language")
+            if isinstance(by_language, dict) and by_language:
+                language_rows = []
+                for language in sorted(by_language):
+                    bucket = by_language[language]
+                    if not isinstance(bucket, dict):
+                        continue
+                    primary = bucket.get("primary_counts")
+                    if not isinstance(primary, dict):
+                        primary = {}
+                    parts = " ".join(
+                        f"<span>{html.escape(name)} {int(primary.get(name) or 0)}</span>"
+                        for name in _PRIMARY_ORDER
+                    )
+                    language_rows.append(
+                        f"<li><code>{html.escape(str(language))}</code> {parts}</li>"
+                    )
+                if language_rows:
+                    mean_html += (
+                        "<section><h3>By language</h3><ul>"
+                        + "".join(language_rows)
+                        + "</ul></section>"
+                    )
         disagreement_html = (
             "<h2>Disagreement</h2>"
             f"<div class='slices'><section><h3>Primary</h3><ul>{items}</ul></section></div>"
+            f"{mean_html}"
         )
 
     interval = aggregate.get("bootstrap_ci")

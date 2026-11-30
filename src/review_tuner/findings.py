@@ -349,18 +349,71 @@ def extract_composite(payload: object) -> float | None:
     return None
 
 
-def load_report_composite(path: str) -> float:
-    """Read a report JSON and return its composite, or raise DatasetError."""
+def load_report_payload(path: str) -> object:
+    """Read a report JSON object, or raise DatasetError."""
 
     source = Path(path)
     try:
-        payload = json.loads(source.read_text(encoding="utf-8"))
+        return json.loads(source.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise DatasetError(f"could not read composite from {source}: {exc}") from exc
+
+
+def load_report_composite(path: str) -> float:
+    """Read a report JSON and return its composite, or raise DatasetError."""
+
+    payload = load_report_payload(path)
     composite = extract_composite(payload)
     if composite is None:
-        raise DatasetError(f"missing composite in {source}")
+        raise DatasetError(f"missing composite in {path}")
     return composite
+
+
+def extract_missed_security(payload: object) -> float | None:
+    """missed_security count from disagreement.primary_counts, or disagreement.missed_security.
+
+    Looks at the top-level object, then aggregate, then summary.
+    """
+
+    if not isinstance(payload, dict):
+        return None
+    containers: list[dict[str, Any]] = [payload]
+    for key in ("aggregate", "summary"):
+        nested = payload.get(key)
+        if isinstance(nested, dict):
+            containers.append(nested)
+    for container in containers:
+        disagreement = container.get("disagreement")
+        if not isinstance(disagreement, dict):
+            continue
+        counts = disagreement.get("primary_counts")
+        if isinstance(counts, dict) and "missed_security" in counts:
+            found = _as_number(counts.get("missed_security"))
+            if found is not None:
+                return found
+        direct = _as_number(disagreement.get("missed_security"))
+        if direct is not None:
+            return direct
+    return None
+
+
+def extract_disagreement_metric(payload: object, name: str) -> float | None:
+    """Numeric field on disagreement, then aggregate.disagreement, then summary.disagreement."""
+
+    if not isinstance(payload, dict):
+        return None
+    containers: list[dict[str, Any]] = [payload]
+    for key in ("aggregate", "summary"):
+        nested = payload.get(key)
+        if isinstance(nested, dict):
+            containers.append(nested)
+    for container in containers:
+        disagreement = container.get("disagreement")
+        if isinstance(disagreement, dict):
+            found = _as_number(disagreement.get(name))
+            if found is not None:
+                return found
+    return None
 
 
 def _non_negative_float(value: str) -> float:
@@ -374,7 +427,7 @@ def _non_negative_float(value: str) -> float:
 
 
 def gate_main(argv: list[str] | None = None) -> int:
-    """Exit 1 when the candidate composite drops more than --max-drop below baseline."""
+    """Exit 1 when the candidate composite drops, or missed_security rises, too far."""
 
     parser = argparse.ArgumentParser(
         prog="review-eval gate",
@@ -388,18 +441,88 @@ def gate_main(argv: list[str] | None = None) -> int:
         default=0.02,
         help="Maximum allowed composite drop. Must be >= 0. Default: 0.02.",
     )
+    parser.add_argument(
+        "--max-missed-security",
+        type=_non_negative_float,
+        default=None,
+        help=(
+            "Maximum allowed rise in missed_security versus the baseline. "
+            "Omit to skip this check. Must be >= 0."
+        ),
+    )
+    parser.add_argument(
+        "--max-line-hit-drop",
+        type=_non_negative_float,
+        default=None,
+        help=(
+            "Maximum allowed drop in disagreement.mean_line_hit versus the baseline. "
+            "Omit to skip this check. Must be >= 0."
+        ),
+    )
     args = parser.parse_args(argv)
     try:
-        baseline = load_report_composite(args.baseline)
-        candidate = load_report_composite(args.candidate)
+        baseline_payload = load_report_payload(args.baseline)
+        candidate_payload = load_report_payload(args.candidate)
+        baseline = extract_composite(baseline_payload)
+        candidate = extract_composite(candidate_payload)
+        if baseline is None:
+            raise DatasetError(f"missing composite in {args.baseline}")
+        if candidate is None:
+            raise DatasetError(f"missing composite in {args.candidate}")
+        baseline_missed: float | None = None
+        candidate_missed: float | None = None
+        if args.max_missed_security is not None:
+            baseline_missed = extract_missed_security(baseline_payload)
+            candidate_missed = extract_missed_security(candidate_payload)
+            if baseline_missed is None:
+                raise DatasetError(f"missing missed_security in {args.baseline}")
+            if candidate_missed is None:
+                raise DatasetError(f"missing missed_security in {args.candidate}")
+        baseline_line_hit: float | None = None
+        candidate_line_hit: float | None = None
+        if args.max_line_hit_drop is not None:
+            baseline_line_hit = extract_disagreement_metric(baseline_payload, "mean_line_hit")
+            candidate_line_hit = extract_disagreement_metric(candidate_payload, "mean_line_hit")
+            if baseline_line_hit is None:
+                raise DatasetError(f"missing mean_line_hit in {args.baseline}")
+            if candidate_line_hit is None:
+                raise DatasetError(f"missing mean_line_hit in {args.candidate}")
     except DatasetError as exc:
         print(str(exc), file=sys.stderr)
         return 2
     drop = baseline - candidate
-    if candidate < baseline - args.max_drop:
+    composite_fail = candidate < baseline - args.max_drop
+    missed_fail = False
+    rise = 0.0
+    if (
+        args.max_missed_security is not None
+        and baseline_missed is not None
+        and candidate_missed is not None
+    ):
+        rise = candidate_missed - baseline_missed
+        missed_fail = rise > args.max_missed_security
+    line_hit_fail = False
+    line_hit_drop = 0.0
+    if (
+        args.max_line_hit_drop is not None
+        and baseline_line_hit is not None
+        and candidate_line_hit is not None
+    ):
+        line_hit_drop = baseline_line_hit - candidate_line_hit
+        line_hit_fail = line_hit_drop > args.max_line_hit_drop
+    if composite_fail:
+        print(f"fail: baseline {baseline:.4f} candidate {candidate:.4f} drop {drop:.4f}")
+    if missed_fail:
         print(
-            f"fail: baseline {baseline:.4f} candidate {candidate:.4f} drop {drop:.4f}"
+            f"fail: missed_security baseline {baseline_missed:.4f} "
+            f"candidate {candidate_missed:.4f} rise {rise:.4f}"
         )
+    if line_hit_fail:
+        print(
+            f"fail: line_hit baseline {baseline_line_hit:.4f} "
+            f"candidate {candidate_line_hit:.4f} drop {line_hit_drop:.4f}"
+        )
+    if composite_fail or missed_fail or line_hit_fail:
         return 1
     print(f"pass: baseline {baseline:.4f} candidate {candidate:.4f} drop {drop:.4f}")
     return 0
