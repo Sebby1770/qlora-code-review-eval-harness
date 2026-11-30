@@ -228,6 +228,23 @@ def english_summary(
     return " ".join(parts)
 
 
+def _primary_groups(keys: Sequence[str], primaries: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """Count primary labels under each key. Keys are sorted."""
+
+    from review_tuner.findings import PRIMARY_LABELS
+
+    buckets: dict[str, dict[str, Any]] = {}
+    for key, primary in zip(keys, primaries, strict=True):
+        bucket = buckets.setdefault(
+            key,
+            {"count": 0, "primary_counts": {name: 0 for name in PRIMARY_LABELS}},
+        )
+        bucket["count"] += 1
+        counts = bucket["primary_counts"]
+        counts[primary] = counts.get(primary, 0) + 1
+    return {key: buckets[key] for key in sorted(buckets)}
+
+
 def build_eval_report(
     examples: Sequence[ReviewExample],
     predictions: Sequence[Prediction],
@@ -245,7 +262,7 @@ def build_eval_report(
 
     prediction_by_id = index_by_id(predictions)
     # Lazy import: findings imports evaluate, and evaluate imports this module.
-    from review_tuner.findings import PRIMARY_LABELS, classify, summarize
+    from review_tuner.findings import classify, summarize
 
     extras = {"bleu_lite": 0.0, "rouge_l_lite": 0.0, "length_ratio": 0.0, "security_fail": 0.0}
     disagreements = []
@@ -272,18 +289,13 @@ def build_eval_report(
     aggregate["threshold"] = threshold
     aggregate["summary"] = english_summary(aggregate, examples, scores)
     aggregate["disagreement"] = summarize(disagreements)
-    by_language: dict[str, dict[str, Any]] = {}
-    for example, row in zip(examples, disagreements, strict=True):
-        bucket = by_language.setdefault(
-            example.language,
-            {"count": 0, "primary_counts": {name: 0 for name in PRIMARY_LABELS}},
-        )
-        bucket["count"] += 1
-        primary_counts = bucket["primary_counts"]
-        primary_counts[row.primary] = primary_counts.get(row.primary, 0) + 1
-    aggregate["disagreement"]["by_language"] = {
-        language: by_language[language] for language in sorted(by_language)
-    }
+    primaries = [row.primary for row in disagreements]
+    aggregate["disagreement"]["by_language"] = _primary_groups(
+        [example.language for example in examples], primaries
+    )
+    aggregate["disagreement"]["by_severity"] = _primary_groups(
+        [example.severity for example in examples], primaries
+    )
     return aggregate
 
 
@@ -446,6 +458,30 @@ def render_markdown(
                         f"| `{_md_escape(str(language))}` | {int(bucket.get('count') or 0)} | {cells} |"
                     )
                 lines.append("")
+            by_severity = disagreement.get("by_severity")
+            if isinstance(by_severity, dict) and by_severity:
+                lines.extend(
+                    [
+                        "### By severity",
+                        "",
+                        "| Severity | Count | missed_security | missed | partial | caught |",
+                        "| --- | ---: | ---: | ---: | ---: | ---: |",
+                    ]
+                )
+                for severity in sorted(by_severity):
+                    bucket = by_severity[severity]
+                    if not isinstance(bucket, dict):
+                        continue
+                    primary = bucket.get("primary_counts")
+                    if not isinstance(primary, dict):
+                        primary = {}
+                    cells = " | ".join(
+                        str(int(primary.get(name) or 0)) for name in _PRIMARY_ORDER
+                    )
+                    lines.append(
+                        f"| `{_md_escape(str(severity))}` | {int(bucket.get('count') or 0)} | {cells} |"
+                    )
+                lines.append("")
 
     if details:
         ranked = sorted(details, key=lambda row: float(row.get("composite", 0.0)))
@@ -599,6 +635,29 @@ def render_html(
                     mean_html += (
                         "<section><h3>By language</h3><ul>"
                         + "".join(language_rows)
+                        + "</ul></section>"
+                    )
+            by_severity = disagreement.get("by_severity")
+            if isinstance(by_severity, dict) and by_severity:
+                severity_rows = []
+                for severity in sorted(by_severity):
+                    bucket = by_severity[severity]
+                    if not isinstance(bucket, dict):
+                        continue
+                    primary = bucket.get("primary_counts")
+                    if not isinstance(primary, dict):
+                        primary = {}
+                    parts = " ".join(
+                        f"<span>{html.escape(name)} {int(primary.get(name) or 0)}</span>"
+                        for name in _PRIMARY_ORDER
+                    )
+                    severity_rows.append(
+                        f"<li><code>{html.escape(str(severity))}</code> {parts}</li>"
+                    )
+                if severity_rows:
+                    mean_html += (
+                        "<section><h3>By severity</h3><ul>"
+                        + "".join(severity_rows)
                         + "</ul></section>"
                     )
         disagreement_html = (

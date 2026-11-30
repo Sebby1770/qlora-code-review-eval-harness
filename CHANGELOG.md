@@ -6,6 +6,14 @@ All notable changes to this project will be documented here. The format follows
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-11-30
+
+### Added
+
+- Eval JSON `disagreement.by_severity` groups the same classified rows by
+  example severity. Each severity has `count` and `primary_counts`.
+  Markdown and HTML reports show that split when it is present.
+
 ## [1.5.0] - 2026-11-30
 
 ### Added
