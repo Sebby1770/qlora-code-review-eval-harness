@@ -101,13 +101,64 @@ def test_example_detail_adds_disagreement_to_reports() -> None:
     assert row["primary"] == "missed_security"
     assert "severity_mismatch" in row["labels"]
     report = build_eval_report([example], [prediction], [score_example(example, prediction)])
+    assert report["disagreement"]["count"] == 1
+    assert report["disagreement"]["primary_counts"]["missed_security"] == 1
+    assert report["disagreement"]["primary_counts"]["caught"] == 0
+    assert set(report["disagreement"]["label_rates"]) >= {
+        "severity_mismatch",
+        "hallucinated_path",
+        "clean_miss",
+    }
+    assert 0.0 <= report["disagreement"]["mean_line_hit"] <= 1.0
     markdown = render_markdown(report, [row])
     html = render_html(report, [row])
     assert "## Disagreement" in markdown
     assert "| `missed_security` | 1 |" in markdown
+    assert "Mean line-hit" in markdown
+    assert "Mean line-hit" in html
     assert "Disagreement: `missed_security`" in markdown
     assert "<h2>Disagreement</h2>" in html
     assert "missed_security" in html
+
+
+def test_disagreement_by_language_splits_primary_counts() -> None:
+    python_example = _example("py", "python")
+    go_example = _example("go", "go")
+    missed = Prediction(id="py", prediction="Looks fine.", severity="nit", tags=("style",))
+    caught = Prediction(
+        id="go",
+        prediction="Restore the expires_at check and add a regression test.",
+        severity="high",
+        tags=("security", "tests"),
+    )
+    report = build_eval_report(
+        [python_example, go_example],
+        [missed, caught],
+        [
+            score_example(python_example, missed),
+            score_example(go_example, caught),
+        ],
+    )
+    by_language = report["disagreement"]["by_language"]
+    assert list(by_language) == ["go", "python"]
+    assert by_language["python"]["count"] == 1
+    assert by_language["python"]["primary_counts"]["missed_security"] == 1
+    assert by_language["python"]["primary_counts"]["caught"] == 0
+    assert by_language["go"]["count"] == 1
+    assert by_language["go"]["primary_counts"]["caught"] == 1
+    assert by_language["go"]["primary_counts"]["missed_security"] == 0
+    assert report["disagreement"]["count"] == 2
+    assert report["disagreement"]["primary_counts"]["missed_security"] == 1
+    assert report["disagreement"]["primary_counts"]["caught"] == 1
+    rows = [example_detail(python_example, missed), example_detail(go_example, caught)]
+    markdown = render_markdown(report, rows)
+    html = render_html(report, rows)
+    assert "### By language" in markdown
+    assert "| `python` | 1 | 1 | 0 | 0 | 0 |" in markdown
+    assert "| `go` | 1 | 0 | 0 | 0 | 1 |" in markdown
+    assert "By language" in html
+    assert "missed_security 1" in html
+    assert "caught 1" in html
 
 
 def test_evaluate_cli_writes_markdown_and_html(tmp_path) -> None:
@@ -167,6 +218,8 @@ def test_evaluate_cli_writes_markdown_and_html(tmp_path) -> None:
     assert aggregate["letter_grade"] == "A"
     assert aggregate["gate"] == "pass"
     assert "bootstrap_ci" not in aggregate
+    assert aggregate["disagreement"]["primary_counts"]["caught"] == 1
+    assert aggregate["disagreement"]["count"] == 1
     assert md_path.read_text(encoding="utf-8")
     assert "<details>" in html_path.read_text(encoding="utf-8")
 

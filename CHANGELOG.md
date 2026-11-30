@@ -6,6 +6,36 @@ All notable changes to this project will be documented here. The format follows
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-11-30
+
+### Added
+
+- Eval JSON `disagreement.by_language` groups the same classified rows by
+  example language. Each language has `count` and `primary_counts`.
+  Markdown and HTML reports show that split when it is present. The
+  top-level disagreement summary is unchanged.
+
+## [1.4.0] - 2026-11-30
+
+### Added
+
+- Eval JSON `disagreement` now includes `label_rates`, `mean_line_hit`,
+  `mean_category_f1`, and `mean_severity_distance` from the same summary as
+  `review-eval disagree`. Markdown and HTML reports show the mean line-hit.
+- `review-eval gate --max-line-hit-drop N` fails when `mean_line_hit` drops
+  by more than N. A missing mean exits 2. Other gate checks are unchanged
+  when the flag is omitted.
+
+## [1.3.0] - 2026-11-30
+
+### Added
+
+- Eval JSON from `review-eval evaluate` includes `disagreement.count` and
+  `disagreement.primary_counts`.
+- `review-eval gate --max-missed-security N` fails when the candidate's
+  `missed_security` count rises by more than N. A missing count exits 2.
+  Composite comparison is unchanged when the flag is omitted.
+
 ## [1.2.0] - 2026-11-30
 
 ### Added
