@@ -6,6 +6,26 @@ All notable changes to this project will be documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-11-30
+
+### Added
+
+- Markdown and HTML evaluation reports include a disagreement section and a
+  primary label on each example. `example_detail` now carries `primary`,
+  `labels`, `line_hit`, `category_f1`, `severity_distance`, and
+  `hallucinated_paths`. The composite score is unchanged.
+
+## [1.1.0] - 2026-11-30
+
+### Added
+
+- `review-eval disagree` classifies each prediction as caught, partial, missed,
+  or missed_security, and reports line-hit, category F1, severity distance, and
+  hallucinated paths.
+- `review-eval gate` fails when a candidate report's composite drops by more
+  than `--max-drop` (default `0.02`) versus a baseline report. A missing
+  composite exits 2.
+
 ## [1.0.0] - 2026-09-08
 
 ### Changed
@@ -99,6 +119,7 @@ All notable changes to this project will be documented here. The format follows
 - Added strict configuration and dataset validation before expensive model work begins.
 - Isolated untrusted diff/context content from model instructions.
 
-[Unreleased]: https://github.com/Sebby1770/qlora-code-review-eval-harness/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/Sebby1770/qlora-code-review-eval-harness/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Sebby1770/qlora-code-review-eval-harness/compare/v1.0.0...v1.1.0
 [0.8.0]: https://github.com/Sebby1770/qlora-code-review-eval-harness/compare/v0.1.0...v0.8.0
 [0.1.0]: https://github.com/Sebby1770/qlora-code-review-eval-harness/releases/tag/v0.1.0
