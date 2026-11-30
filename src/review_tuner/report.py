@@ -165,6 +165,16 @@ def detail_from_extended(
             "hit_avoid": list(extended.hit_avoid),
         }
     )
+    # Lazy import: findings imports evaluate, and evaluate imports this module.
+    from review_tuner.findings import classify
+
+    disagreement = classify(example, prediction, extended.score)
+    row["primary"] = disagreement.primary
+    row["labels"] = list(disagreement.labels)
+    row["line_hit"] = disagreement.line_hit
+    row["category_f1"] = disagreement.category_f1
+    row["severity_distance"] = disagreement.severity_distance
+    row["hallucinated_paths"] = list(disagreement.hallucinated_paths)
     return row
 
 
@@ -296,6 +306,20 @@ def _md_escape(value: str) -> str:
     return value.replace("|", "\\|")
 
 
+def disagreement_counts(details: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    """Count primary disagreement labels present on report rows."""
+
+    counts: dict[str, int] = {}
+    for row in details:
+        primary = row.get("primary")
+        if isinstance(primary, str) and primary:
+            counts[primary] = counts.get(primary, 0) + 1
+    return counts
+
+
+_PRIMARY_ORDER = ("missed_security", "missed", "partial", "caught")
+
+
 def render_markdown(
     aggregate: Mapping[str, Any],
     details: Sequence[Mapping[str, Any]],
@@ -364,6 +388,17 @@ def render_markdown(
                 lines.append(f"| `{_md_escape(str(name))}` | {_fmt(value)} |")
             lines.append("")
 
+    counts = disagreement_counts(details)
+    if counts:
+        lines.extend(["## Disagreement", "", "| Primary | Count |", "| --- | ---: |"])
+        for name in _PRIMARY_ORDER:
+            if name in counts:
+                lines.append(f"| `{name}` | {counts[name]} |")
+        for name, count in counts.items():
+            if name not in _PRIMARY_ORDER:
+                lines.append(f"| `{_md_escape(name)}` | {count} |")
+        lines.append("")
+
     if details:
         ranked = sorted(details, key=lambda row: float(row.get("composite", 0.0)))
         lines.extend(["## Examples (worst first)", ""])
@@ -384,6 +419,11 @@ def render_markdown(
                 meta.append("security-fail")
             if meta:
                 lines.append(" · ".join(meta))
+                lines.append("")
+            if row.get("primary"):
+                labels = row.get("labels") or [row["primary"]]
+                label_text = ", ".join(f"`{_md_escape(str(item))}`" for item in labels)
+                lines.append(f"Disagreement: {label_text}")
                 lines.append("")
             missed = row.get("missed_must_mention") or []
             if missed:
@@ -472,6 +512,20 @@ def render_html(
             heading = slice_name.replace("by_", "").replace("_", " ")
             slice_html.append(f"<section><h3>{html.escape(heading)}</h3><ul>{items}</ul></section>")
 
+    counts = disagreement_counts(details)
+    disagreement_html = ""
+    if counts:
+        items = "".join(
+            f"<li><code>{html.escape(name)}</code><span>{count}</span></li>"
+            for name in _PRIMARY_ORDER
+            if name in counts
+            for count in (counts[name],)
+        )
+        disagreement_html = (
+            "<h2>Disagreement</h2>"
+            f"<div class='slices'><section><h3>Primary</h3><ul>{items}</ul></section></div>"
+        )
+
     interval = aggregate.get("bootstrap_ci")
     ci_html = ""
     if isinstance(interval, dict) and interval:
@@ -517,6 +571,7 @@ def render_html(
                 str(row.get("language") or ""),
                 str(row.get("severity_expected") or ""),
                 str(row.get("file_path") or ""),
+                str(row.get("primary") or ""),
             )
             if part
         )
@@ -666,6 +721,7 @@ def render_html(
   </table>
   <h2>Slices</h2>
   <div class="slices">{''.join(slice_html) or '<p>No slice metadata.</p>'}</div>
+  {disagreement_html}
   <h2>Examples</h2>
   <table>
     <thead>

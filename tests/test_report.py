@@ -6,6 +6,7 @@ from review_tuner.metrics import score_example
 from review_tuner.report import (
     bootstrap_ci,
     build_eval_report,
+    example_detail,
     gate_status,
     letter_grade,
     render_html,
@@ -86,6 +87,27 @@ def test_reports_include_grade_details_and_escape_html() -> None:
     assert "<script>alert(1)</script>" not in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
     assert "d add" in html
+
+
+def test_example_detail_adds_disagreement_to_reports() -> None:
+    example = _example("one")
+    prediction = Prediction(
+        id="one",
+        prediction="Looks fine.",
+        severity="nit",
+        tags=("style",),
+    )
+    row = example_detail(example, prediction)
+    assert row["primary"] == "missed_security"
+    assert "severity_mismatch" in row["labels"]
+    report = build_eval_report([example], [prediction], [score_example(example, prediction)])
+    markdown = render_markdown(report, [row])
+    html = render_html(report, [row])
+    assert "## Disagreement" in markdown
+    assert "| `missed_security` | 1 |" in markdown
+    assert "Disagreement: `missed_security`" in markdown
+    assert "<h2>Disagreement</h2>" in html
+    assert "missed_security" in html
 
 
 def test_evaluate_cli_writes_markdown_and_html(tmp_path) -> None:

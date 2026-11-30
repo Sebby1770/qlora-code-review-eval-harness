@@ -42,6 +42,8 @@ review-eval --golden data/golden/code_review_golden.jsonl \
 | `review-eval eval` | Score predictions (same flags as above) |
 | `review-eval baseline` | Write heuristic baseline predictions |
 | `review-eval compare --golden G --a A.jsonl --b B.jsonl` | Newly caught / newly missed / Δ composite |
+| `review-eval disagree --golden G --predictions P` | Why each prediction was caught, partial, or missed |
+| `review-eval gate --baseline A.json --candidate B.json` | Fail if composite drops more than `--max-drop` |
 | `review-eval lint data/golden/code_review_golden.jsonl` | Duplicate ids, empty diffs, rubric issues |
 | `review-eval slices --golden G --predictions P` | Mean composite by language, severity, tag |
 | `review-eval studio` | Serve the local web studio |
@@ -56,6 +58,26 @@ make compare-smoke
 ```
 
 Smoke eval writes `reports/smoke_eval.json`, `reports/smoke_eval_examples.jsonl`, `reports/smoke_eval.md`, and `reports/smoke_eval.html`.
+
+## Disagreement and regression gate
+
+`review-eval disagree` scores predictions and labels each example `caught`, `partial`, `missed`, or `missed_security` (a blocker/high security case with incomplete must-mention). The text report shows primary counts plus mean line-hit, category F1, and severity distance. `--json` writes that summary and one row per example. The same primary labels are written into Markdown and HTML evaluation reports.
+
+```bash
+review-eval disagree \
+  --golden data/golden/code_review_golden.jsonl \
+  --predictions examples/predictions.sample.jsonl \
+  --json reports/disagree.json
+```
+
+`review-eval gate` compares two eval JSON reports. It reads `composite`, then `aggregate.composite`, then `summary.composite`. The candidate fails (exit 1) when it is more than `--max-drop` below the baseline (default `0.02`). A missing composite exits 2.
+
+```bash
+review-eval gate \
+  --baseline reports/baseline_eval.json \
+  --candidate reports/eval.json \
+  --max-drop 0.02
+```
 
 ## Dataset
 
